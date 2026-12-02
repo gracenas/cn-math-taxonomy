@@ -14,6 +14,11 @@ main#root { width: min(840px, 100%); margin: 0 auto; padding: 20px 16px 56px; }
 .card h3 { font-size: 1.05rem; margin: 12px 0 4px; }
 .muted { color: var(--muted); }
 .small { font-size: 0.92rem; }
+.report-q {
+  min-height: 0; padding: 2px 4px; margin-top: 4px; border: 0; background: none;
+  color: var(--muted); font-size: 0.85rem; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; border-radius: 4px;
+}
+.report-q:hover { background: none; color: var(--brand-strong); }
 .err { color: var(--bad); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .grow { flex: 1; min-width: 0; }
