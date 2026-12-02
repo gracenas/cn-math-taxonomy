@@ -1,6 +1,9 @@
 /* 孩子档案：多个孩子、当前孩子、每个孩子的诊断记录。全部保存在本机 localStorage，不上传、不需要账号。
  * 诊断页和档案页共用。window.CnmChildren。
- * 数学册次（editions.math）：renjiao 人教版（用知识点自己的册次）或 hujiao 沪教版（用 data/mappings/hujiao-math.json 的落点）。
+ * 数学册次（editions.math）：renjiao 人教版（用知识点自己的册次）或 hujiao 沪教版（用 data/mappings/hujiao-math.json 与初中 hujiao-math-junior.json 合并后的落点）。
+ * 英语同理（editions.english，映射 data/mappings/hujiao-english.json）；英语没有显式设置一律人教版（PEP），不吃旧字段 textbook。
+ * 物理（editions.physics）：renjiao 人教版或 hukeji 沪科技版（映射 data/mappings/hukeji-physics-junior.json 初中八、九年级 + hukeji-physics-senior.json 高中六册）；没有显式设置一律 renjiao。
+ * 各学科可选的版本不同（EDITIONS_BY_SUBJECT）：hukeji 只对物理有意义，hujiao 不用于物理。
  * 规则见 docs/hujiao-mapping-plan.md 第 3.1 节。 */
 (function () {
   'use strict';
@@ -11,8 +14,9 @@
   var MAX_BACKUP_BYTES = 10 * 1024 * 1024;
   var GRADES = ['一年级', '二年级', '三年级', '四年级', '五年级', '六年级', '七年级', '八年级', '九年级', '高一', '高二', '高三'];
   var TEXTBOOKS = ['人教版', '北师大版', '苏教版', '沪教版', '外研版', '译林版', '其他'];
-  var EDITION_SUBJECTS = ['math'];
-  var EDITIONS = ['renjiao', 'hujiao'];
+  var EDITION_SUBJECTS = ['math', 'english', 'physics'];
+  var EDITIONS_BY_SUBJECT = { math: ['renjiao', 'hujiao'], english: ['renjiao', 'hujiao'], physics: ['renjiao', 'hukeji'] };
+  var EDITIONS = ['renjiao', 'hujiao', 'hukeji'];
   var GUEST_EDITION_KEY = 'cnmEdition.v1';
 
   function read(k, fallback) {
@@ -44,28 +48,37 @@
     return write(KEY, s);
   }
 
-  /* 版本表形状：{ math: 'renjiao'|'hujiao' }，键只能是已支持的学科。 */
+  /* 某学科可选的版本；不支持版本选择的学科返回空数组。 */
+  function editionsFor(subject) {
+    return EDITION_SUBJECTS.indexOf(subject) >= 0 ? EDITIONS_BY_SUBJECT[subject].slice() : [];
+  }
+  function validEdition(subject, value) { return editionsFor(subject).indexOf(value) >= 0; }
+  /* 某学科非人教版的那个版本（数学、英语 hujiao，物理 hukeji）；不支持的学科返回 null。 */
+  function altEdition(subject) {
+    var list = editionsFor(subject);
+    return list.length > 1 ? list[1] : null;
+  }
+  /* 版本表形状：{ math: 'renjiao'|'hujiao', english: 'renjiao'|'hujiao', physics: 'renjiao'|'hukeji' }，键只能是已支持的学科，值只能是该学科可选的版本。 */
   function validEditions(e) {
-    return isObject(e) && Object.keys(e).every(function (k) {
-      return EDITION_SUBJECTS.indexOf(k) >= 0 && EDITIONS.indexOf(e[k]) >= 0;
-    });
+    return isObject(e) && Object.keys(e).every(function (k) { return validEdition(k, e[k]); });
   }
   /* 某学科用哪个版本：editions[subject] 优先；没有时只有旧字段 textbook 为沪教版才算 hujiao，
-   * 北师大版、苏教版、其他、人教版一律按 renjiao（这些版本没有映射文件，textbook 只是备注）。 */
+   * 北师大版、苏教版、其他、人教版一律按 renjiao（这些版本没有映射文件，textbook 只是备注）。
+   * textbook 兜底只给数学；英语没有显式设置一律 renjiao，数学用沪教、英语用人教的家庭才不会被误伤。 */
   function editionOf(child, subject) {
     var sub = subject || 'math';
-    if (sub !== 'math') return EDITIONS[0];
+    if (EDITION_SUBJECTS.indexOf(sub) < 0) return EDITIONS[0];
     var e = child && child.editions;
-    if (isObject(e) && EDITIONS.indexOf(e[sub]) >= 0) return e[sub];
-    return child && child.textbook === '沪教版' ? 'hujiao' : EDITIONS[0];
+    if (isObject(e) && validEdition(sub, e[sub])) return e[sub];
+    return sub === 'math' && child && child.textbook === '沪教版' ? 'hujiao' : EDITIONS[0];
   }
   function guestEdition(subject) {
     var v = read(GUEST_EDITION_KEY, null);
     var sub = subject || 'math';
-    return isObject(v) && EDITIONS.indexOf(v[sub]) >= 0 ? v[sub] : EDITIONS[0];
+    return isObject(v) && validEdition(sub, v[sub]) ? v[sub] : EDITIONS[0];
   }
   function setGuestEdition(subject, value) {
-    if (EDITION_SUBJECTS.indexOf(subject) < 0 || EDITIONS.indexOf(value) < 0) return false;
+    if (!validEdition(subject, value)) return false;
     var v = read(GUEST_EDITION_KEY, null);
     var next = Object.assign({}, isObject(v) ? v : {});
     next[subject] = value;
@@ -78,7 +91,7 @@
   }
   /* 切换版本：有当前孩子就写进他的档案并更新 updatedAt（登录后随档案上云），否则写本机键。 */
   function setEdition(subject, value) {
-    if (EDITION_SUBJECTS.indexOf(subject) < 0 || EDITIONS.indexOf(value) < 0) return false;
+    if (!validEdition(subject, value)) return false;
     var s = state();
     var i = s.children.map(function (c) { return c.id; }).indexOf(s.current);
     if (i < 0) return setGuestEdition(subject, value);
@@ -114,8 +127,10 @@
     var err = check(s, f, null);
     if (err) return { ok: false, error: err };
     var child = { id: newId(), name: f.name, grade: f.grade, textbook: f.textbook, createdAt: new Date().toISOString() };
-    var editions = f.editions || (guestEdition('math') !== EDITIONS[0] ? { math: guestEdition('math') } : null);
-    if (editions) child.editions = editions;
+    var editions = {};
+    EDITION_SUBJECTS.forEach(function (sub) { if (guestEdition(sub) !== EDITIONS[0]) editions[sub] = guestEdition(sub); });
+    Object.assign(editions, f.editions || {});
+    if (Object.keys(editions).length) child.editions = editions;
     s.children.push(child);
     if (!s.current) s.current = child.id;
     if (!write(KEY, s)) return { ok: false, error: '浏览器不允许保存数据（可能是隐私模式），档案无法保存。' };
@@ -285,7 +300,7 @@
         throw new Error('孩子资料不完整、ID 重复，或年级和教材版本不正确。');
       }
       if (own(c, 'progress') && !validProgress(c.progress)) throw new Error('孩子的学习进度格式不正确。');
-      if (own(c, 'editions') && !validEditions(c.editions)) throw new Error('孩子的数学册次格式不正确。');
+      if (own(c, 'editions') && !validEditions(c.editions)) throw new Error('孩子的教材版本格式不正确。');
       ids.add(c.id);
     });
     if (profiles.current !== null && !ids.has(profiles.current)) throw new Error('当前孩子不在备份档案中。');
@@ -410,7 +425,7 @@
   }
 
   window.CnmChildren = {
-    GRADES: GRADES, TEXTBOOKS: TEXTBOOKS, MAX_CHILDREN: MAX_CHILDREN, EDITIONS: EDITIONS,
+    GRADES: GRADES, TEXTBOOKS: TEXTBOOKS, MAX_CHILDREN: MAX_CHILDREN, EDITIONS: EDITIONS, EDITION_SUBJECTS: EDITION_SUBJECTS.slice(), editionsFor: editionsFor, altEdition: altEdition,
     editionOf: editionOf, guestEdition: guestEdition, setGuestEdition: setGuestEdition,
     currentEdition: currentEdition, setEdition: setEdition,
     list: list, get: get, current: current, setCurrent: setCurrent,
