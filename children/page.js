@@ -8,7 +8,11 @@
   var gradeSel = document.getElementById('f-grade');
   var bookSel = document.getElementById('f-book');
   var editionSel = document.getElementById('f-math-edition');
+  var englishEditionSel = document.getElementById('f-english-edition');
+  var physicsEditionSel = document.getElementById('f-physics-edition');
   var EDITION_NAMES = { renjiao: '人教版', hujiao: '沪教版' };
+  var ENGLISH_EDITION_NAMES = { renjiao: '人教版（PEP）', hujiao: '沪教版' };
+  var PHYSICS_EDITION_NAMES = { renjiao: '人教版', hukeji: '沪科技版' };
   var errBox = document.getElementById('f-error');
   var submitBtn = document.getElementById('f-submit');
   var cancelBtn = document.getElementById('f-cancel');
@@ -39,7 +43,16 @@
   }
   fillSelect(gradeSel, CC.GRADES, '请选择年级');
   fillSelect(bookSel, CC.TEXTBOOKS);
-  CC.EDITIONS.forEach(function (v) { var o = el('option', null, EDITION_NAMES[v]); o.value = v; editionSel.appendChild(o); });
+  CC.editionsFor('math').forEach(function (v) { var o = el('option', null, EDITION_NAMES[v]); o.value = v; editionSel.appendChild(o); });
+  CC.editionsFor('english').forEach(function (v) { var o = el('option', null, ENGLISH_EDITION_NAMES[v]); o.value = v; englishEditionSel.appendChild(o); });
+  CC.editionsFor('physics').forEach(function (v) { var o = el('option', null, PHYSICS_EDITION_NAMES[v]); o.value = v; physicsEditionSel.appendChild(o); });
+
+  /* 沪教版数学的六年级是初中预备年级：只改显示文字，存的值仍是「六年级」 */
+  function gradeText(grade, mathEdition) { return grade === '六年级' && mathEdition === 'hujiao' ? '六年级（预备）' : grade; }
+  function syncPrepLabel() {
+    Array.prototype.forEach.call(gradeSel.options, function (o) { o.textContent = o.value ? gradeText(o.value, editionSel.value) : o.textContent; });
+  }
+  editionSel.addEventListener('change', syncPrepLabel);
 
   var params = new URLSearchParams(location.search);
   if (params.get('from') === 'diagnose') {
@@ -60,6 +73,9 @@
     gradeSel.value = '';
     bookSel.value = CC.TEXTBOOKS[0];
     editionSel.value = CC.guestEdition('math');
+    englishEditionSel.value = CC.guestEdition('english');
+    physicsEditionSel.value = CC.guestEdition('physics');
+    syncPrepLabel();
     formTitle.textContent = '添加孩子';
     submitBtn.textContent = '添加孩子';
     cancelBtn.hidden = true;
@@ -72,6 +88,9 @@
     gradeSel.value = c.grade;
     bookSel.value = c.textbook;
     editionSel.value = CC.editionOf(c, 'math');
+    englishEditionSel.value = CC.editionOf(c, 'english');
+    physicsEditionSel.value = CC.editionOf(c, 'physics');
+    syncPrepLabel();
     formTitle.textContent = '修改「' + c.name + '」的信息';
     submitBtn.textContent = '保存修改';
     cancelBtn.hidden = false;
@@ -95,7 +114,7 @@
     head.appendChild(el('h3', null, c.name));
     if (isCurrent) head.appendChild(el('span', 'kid-badge', '当前'));
     art.appendChild(head);
-    art.appendChild(el('p', 'kid-meta', c.grade + ' · ' + c.textbook + ' · 数学册次：' + EDITION_NAMES[CC.editionOf(c, 'math')]));
+    art.appendChild(el('p', 'kid-meta', gradeText(c.grade, CC.editionOf(c, 'math')) + ' · ' + c.textbook + ' · 数学册次：' + EDITION_NAMES[CC.editionOf(c, 'math')] + ' · 英语版本：' + ENGLISH_EDITION_NAMES[CC.editionOf(c, 'english')] + ' · 物理版本：' + PHYSICS_EDITION_NAMES[CC.editionOf(c, 'physics')]));
     art.appendChild(el('p', 'kid-stat', st.runs
       ? '已诊断 ' + st.runs + ' 次，目前有 ' + st.weak + ' 个薄弱知识点'
       : '还没有诊断记录'));
@@ -109,6 +128,12 @@
     var hist = el('a', 'btn', '盲区与历史');
     hist.href = 'history.html?child=' + encodeURIComponent(c.id);
     row.appendChild(hist);
+    var plan = el('a', 'btn', '改进方案');
+    plan.href = '../plan/?child=' + encodeURIComponent(c.id);
+    row.appendChild(plan);
+    var tree = el('a', 'btn', '技能树');
+    tree.href = '../tree/?child=' + encodeURIComponent(c.id);
+    row.appendChild(tree);
     var edit = el('button', null, '编辑');
     edit.type = 'button';
     edit.addEventListener('click', function () { startEdit(c); });
@@ -147,7 +172,7 @@
 
   form.addEventListener('submit', function (e) {
     e.preventDefault();
-    var f = { name: nameIn.value, grade: gradeSel.value, textbook: bookSel.value, editions: { math: editionSel.value } };
+    var f = { name: nameIn.value, grade: gradeSel.value, textbook: bookSel.value, editions: { math: editionSel.value, english: englishEditionSel.value, physics: physicsEditionSel.value } };
     var res = editing ? CC.update(editing, f) : CC.add(f);
     if (!res.ok) { showError(res.error); return; }
     if (!editing && window.cnmTrack) window.cnmTrack('child_added');
