@@ -20,7 +20,7 @@
 
   var CC = window.CnmChildren;
   var Ed = window.CnmEdition;
-  var P = null;            // 沪教版落点表；人教版为 null，目录走原来的 topic.grade / semester / chapter
+  var P = null;            // 沪教版 / 沪科技版落点表；人教版为 null，目录走原来的 topic.grade / semester / chapter
   var hujiaoP = null;
   var editionError = '';
   var topics = [];
@@ -220,33 +220,51 @@
     return text;
   }
 
-  /* 数学册次：沪教版时「年级册次」「章节」用映射落点，没有落点写「该版本暂未覆盖」，不显示人教册次 */
+  /* 教材版本（数学、英语为沪教版，物理为沪科技版）：非人教版时「年级册次」「章节」用映射落点，没有落点写「该版本暂未覆盖」，不显示人教册次 */
   function volumeTextFor(topic) {
     if (!P) return gradeLabel(topic);
     var p = Ed.placementOf(P, topic.id);
-    return p ? Ed.volumeTitle(p.grade, p.term) : Ed.UNCOVERED;
+    return p ? Ed.volumeTitle(p.grade, p.term, p.stage, P.subject) : Ed.UNCOVERED;
   }
   function chapterTextFor(topic) { return P ? Ed.chapterText(P, topic) : topic.chapter; }
-  function wantEdition() { return subject === 'math' && CC ? CC.currentEdition('math') : 'renjiao'; }
+  function editionSubject() { return !!CC && CC.EDITION_SUBJECTS.indexOf(subject) >= 0; }
+  function wantEdition() { return editionSubject() ? CC.currentEdition(subject) : 'renjiao'; }
   async function loadEdition() {
     editionError = '';
-    if (wantEdition() === 'hujiao') {
+    var want = wantEdition();
+    if (want !== 'renjiao') {
       try {
-        if (!hujiaoP) hujiaoP = await Ed.load({ base: '../', version: 'hujiao', subject: 'math', stage: 'primary' });
+        if (!hujiaoP || hujiaoP.subject !== subject || hujiaoP.failed) hujiaoP = await Ed.load({ base: '../', version: want, subject: subject });
         P = hujiaoP;
       } catch (error) {
         P = null;
-        editionError = '沪教版册次文件加载失败，请刷新后重试（不会退回人教版册次）。';
+        editionError = Ed.editionName(want) + '册次文件加载失败，请刷新后重试（不会退回人教版册次）。';
       }
     } else P = null;
+    var gradeOption = $('fGrade') && $('fGrade').querySelector('option[value="6"]');
+    if (gradeOption && subject === 'math') gradeOption.textContent = P && P.hasJunior ? '六年级（预备）' : '六年级';
+    if (subject === 'physics') fillPhysicsGrades();
     var row = $('edition-row');
     if (row) {
-      row.hidden = subject !== 'math';
-      $('fEdition').value = wantEdition();
+      row.hidden = !editionSubject();
+      var label = subject === 'english' ? '英语版本' : subject === 'physics' ? '物理版本' : '数学册次';
+      row.querySelector('label').textContent = label;
+      $('fEdition').setAttribute('aria-label', label);
+      var select = $('fEdition');
+      var choices = editionSubject() ? CC.editionsFor(subject) : [];
+      if (Array.prototype.map.call(select.options, function (o) { return o.value; }).join() !== choices.join()) {
+        select.replaceChildren.apply(select, choices.map(function (v) {
+          var o = document.createElement('option');
+          o.value = v;
+          o.textContent = v === 'renjiao' && subject === 'english' ? '人教版（PEP）' : Ed.editionName(v);
+          return o;
+        }));
+      }
+      if (choices.length) select.value = wantEdition();
     }
   }
   async function switchEdition(value) {
-    if (!CC.setEdition('math', value)) return;
+    if (!editionSubject() || !CC.setEdition(subject, value)) return;
     await loadEdition();
     if (editionError) { showLoadError(editionError); return; }
     renderList();
@@ -393,13 +411,14 @@
     return href + (href.indexOf('?') >= 0 ? '&' : '?') + 'subject=' + subject;
   }
 
-  /* 沪教版：年级筛选比较落点年级；有年级筛选时没有落点的点不出现；六年级和初中以上没有落点，列表为空 */
+  /* 沪教版：年级筛选比较落点年级；有年级筛选时没有落点的点不出现。学段看落点的 stage（junior 含六年级预备，senior 是沪科技版高中），
+   * 没有落点的点才按人教 grade 判学段；没有初中文件时六年级和初中以上没有落点，列表为空 */
   function passFilterEdition(topic) {
     var p = Ed.placementOf(P, topic.id);
     if (grade) {
       if (!p || String(p.grade) !== grade) return false;
     } else if (p) {
-      if (stage === 'j' || stage === 'h') return false;
+      if (stage && stage !== (p.stage === 'senior' ? 'h' : p.stage === 'junior' ? 'j' : 'p')) return false;
     } else {
       if (stage === 'p' && topic.grade > 6) return false;
       if (stage === 'j' && (topic.grade < 7 || topic.grade > 9)) return false;
@@ -454,8 +473,8 @@
     var draft = Ed.draftNote(P);
     var shown = 0;
     var gradeNumber = parseInt(grade, 10);
-    if (gradeNumber === 6) box.append(el('p', { class: 'muted', id: 'edition-note', text: Ed.PREP_NOTE, style: 'padding:12px' }));
-    else if (gradeNumber >= 7) box.append(el('p', { class: 'muted', id: 'edition-note', text: Ed.BEYOND_PRIMARY_NOTE, style: 'padding:12px' }));
+    var note = Ed.gradeNote(P, gradeNumber);
+    if (note) box.append(el('p', { class: 'muted', id: 'edition-note', text: note, style: 'padding:12px' }));
     groups.volumes.forEach(function (volume) {
       var count = volume.units.reduce(function (sum, unit) { return sum + unit.ids.length; }, 0);
       shown += count;
@@ -609,7 +628,8 @@
       return;
     }
     var topic = byId.get(selected);
-    var kind = stageKind(topic.grade);
+    var topicP = P ? Ed.placementOf(P, topic.id) : null;
+    var kind = topicP ? (topicP.stage === 'senior' ? 'senior' : topicP.stage === 'junior' ? 'junior' : 'primary') : stageKind(topic.grade);
     var parts = [];
     if (currentAlias) {
       parts.push(el('div', { class: 'alias-note' },
@@ -619,7 +639,7 @@
     }
     parts.push(el('h1', { class: 'detail-title', text: topic.name }));
     parts.push(el('div', { class: 'pills' },
-      el('span', { class: 'pill pill-' + (kind === 'primary' ? 'p' : kind === 'junior' ? 'j' : 'h'), text: stageLabel(topic.grade) }),
+      el('span', { class: 'pill pill-' + (kind === 'primary' ? 'p' : kind === 'junior' ? 'j' : 'h'), text: topicP ? (kind === 'senior' ? '高中' : kind === 'junior' ? '初中' : '小学') : stageLabel(topic.grade) }),
       el('code', { class: 'id-code', text: topic.id })));
     var diagHref = '../diagnose/?target=' + encodeURIComponent(topic.id);
     if (subject !== 'math') diagHref = '../diagnose/?subject=' + subject + '&target=' + encodeURIComponent(topic.id);
@@ -1147,6 +1167,20 @@
     return 'math';
   }
 
+  /* 物理年级下拉：人教版一册一个「年级」（10 到 15）；沪科技版高中按落点年级，高一含必修一、必修二，高二含必修三、选必一，高三含选必二、选必三 */
+  function fillPhysicsGrades() {
+    var select = $('fGrade');
+    var hukeji = !!(P && P.subject === 'physics' && P.hasSenior);
+    var rows = [['', '全部年级'], ['8', '八年级（上、下册）'], ['9', '九年级全一册']];
+    (hukeji
+      ? [[10, '高一（必修一、必修二）'], [11, '高二（必修三、选必一）'], [12, '高三（选必二、选必三）']]
+      : [[10, '必修第一册'], [11, '必修第二册'], [12, '必修第三册'], [13, '选择性必修第一册'], [14, '选择性必修第二册'], [15, '选择性必修第三册']]
+    ).forEach(function (row) { rows.push([String(row[0]), row[1]]); });
+    select.replaceChildren.apply(select, rows.map(function (row) { return el('option', { value: row[0], text: row[1] }); }));
+    if (!rows.some(function (row) { return row[0] === grade; })) grade = '';
+    select.value = grade;
+  }
+
   function configureSubject() {
     document.body.classList.toggle('subject-english', subject === 'english');
     document.body.classList.toggle('subject-physics', subject === 'physics');
@@ -1173,17 +1207,7 @@
       document.querySelectorAll('#stage-tabs [data-stage]').forEach(function (button) {
         button.hidden = button.getAttribute('data-stage') === 'p';
       });
-      var physicsGrade = $('fGrade');
-      physicsGrade.replaceChildren();
-      physicsGrade.append(el('option', { value: '', text: '全部年级' }));
-      physicsGrade.append(el('option', { value: '8', text: '八年级（上、下册）' }));
-      physicsGrade.append(el('option', { value: '9', text: '九年级全一册' }));
-      [
-        [10, '必修第一册'], [11, '必修第二册'], [12, '必修第三册'],
-        [13, '选择性必修第一册'], [14, '选择性必修第二册'], [15, '选择性必修第三册']
-      ].forEach(function (row) {
-        physicsGrade.append(el('option', { value: String(row[0]), text: row[1] }));
-      });
+      fillPhysicsGrades();
       var physicsSample = $('pick-sample');
       if (physicsSample) physicsSample.textContent = '先看看「欧姆定律」';
       document.title = '知识图谱 · 物理';
