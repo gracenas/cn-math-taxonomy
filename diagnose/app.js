@@ -23,6 +23,7 @@
     ['一上', '一年级上册'], ['一下', '一年级下册'], ['二上', '二年级上册'], ['二下', '二年级下册'],
     ['三上', '三年级上册'], ['三下', '三年级下册'], ['四上', '四年级上册'], ['四下', '四年级下册'],
     ['五上', '五年级上册'], ['五下', '五年级下册'], ['六上', '六年级上册'], ['六下', '六年级下册'],
+    ['预备上', '六年级（预备）上册'], ['预备下', '六年级（预备）下册'],
     ['七上', '七年级上册'], ['七下', '七年级下册'], ['八上', '八年级上册'], ['八下', '八年级下册'],
     ['九上', '九年级上册'], ['九下', '九年级下册'], ['九全', '九年级全一册'],
     ['必修上', '必修上'], ['必修下', '必修下'], ['选必上', '选必上'], ['选必中', '选必中'], ['选必下', '选必下'],
@@ -39,7 +40,7 @@
 
   const root = document.getElementById('root');
   let D = null;            // 数据：{topics, deps, stdById, graph, tree, uncovered}
-  const ED = { on: false, P: null }; // 数学册次：on 为沪教版时 P 是落点表；人教版不建落点表，走原来的 topic.chapter
+  const ED = { on: false, P: null }; // 教材版本（数学、英语、物理）：on 为沪教版 / 沪科技版时 P 是当前学科的落点表；人教版不建落点表，走原来的 topic.chapter
   let session = null;      // 引擎会话
   let sessionMeta = null;  // {label, chapterKey?}
   let demo = null;         // 演示模式：{oracle}
@@ -368,31 +369,32 @@
     await syncEdition();
   }
 
-  /* ------------------------------------------------------------ 数学册次（沪教版映射层）
-   * 人教版：册次、章名都用 topic 自己的 chapter。沪教版：用 data/mappings/hujiao-math.json 的落点（只影响目标池与目录），
+  /* ------------------------------------------------------------ 教材版本（沪教版映射层，数学与英语；物理为沪科技版）
+   * 人教版：册次、章名都用 topic 自己的 chapter。沪教版 / 沪科技版：用 data/mappings/<版本>-<学科>[-junior].json 的落点（只影响目标池与目录），
    * 没有落点的点写「该版本暂未覆盖」，不退回人教版的册次。先修回溯不看版本，仍走 dependencies.json 的边。 */
+  function editionSubject() { return CC.EDITION_SUBJECTS.indexOf(subject) >= 0; }
   function PL() { return ED.on ? ED.P : null; }
   function chapterOf(t) { return PL() && !t.external ? Ed.chapterText(PL(), t) : t.chapter; }
   async function syncEdition() {
-    const want = subject === 'math' ? CC.currentEdition('math') : 'renjiao';
-    if (want === 'hujiao' && !ED.P) {
-      try { ED.P = await Ed.load({ base: '../', version: 'hujiao', subject: 'math', stage: 'primary' }); }
-      catch (e) { throw new Error('沪教版册次文件加载失败，请刷新重试（不会退回人教版册次）：' + (e && e.message || e)); }
+    const want = editionSubject() ? CC.currentEdition(subject) : 'renjiao';
+    if (want !== 'renjiao' && (!ED.P || ED.P.failed)) {
+      try { ED.P = await Ed.load({ base: '../', version: want, subject: subject }); }
+      catch (e) { throw new Error(Ed.editionName(want) + '册次文件加载失败，请刷新重试（不会退回人教版册次）：' + (e && e.message || e)); }
     }
-    ED.on = want === 'hujiao';
+    ED.on = want !== 'renjiao';
     if (D) { D.tree = buildTree(D.topics); D.uncovered = buildUncovered(D.topics); }
   }
   /* 档案里换了孩子或在本页换了册次后重算，失败时回到人教版并提示 */
   function reloadEdition(then) {
     syncEdition().then(then, function (e) {
-      CC.setEdition('math', 'renjiao');
+      if (editionSubject()) CC.setEdition(subject, 'renjiao');
       ED.on = false;
       D.tree = buildTree(D.topics); D.uncovered = [];
       renderStart(String(e.message || e));
     });
   }
   function switchEdition(v) {
-    if (!CC.setEdition('math', v)) { renderStart('浏览器不允许保存数据，没有切换成功。'); return; }
+    if (!editionSubject() || !CC.setEdition(subject, v)) { renderStart('浏览器不允许保存数据，没有切换成功。'); return; }
     reloadEdition(function () { renderStart(); });
   }
   function stageOfGrade(g) { return g <= 6 ? 'p' : g <= 9 ? 'j' : 'h'; }
@@ -404,14 +406,16 @@
     return PL() ? Ed.filterByProgress(D.graph, PL(), ids, progress, curGrade) : E.filterByProgress(D.graph, ids, progress, curGrade);
   }
   function chapSummary() { return E.chapterSummary(D.graph, session, PL() ? Ed.chapterView(PL()) : undefined); }
-  /* 整年级 / 整册目标池：沪教版只认小学一至五年级，六年级与初中以上走空态并说明原因 */
+  /* 整年级 / 整册目标池：沪教版按落点；数学初中文件加载成功时六年级（预备）到九年级都有落点，否则六年级与初中以上走空态并说明原因 */
   function scopeTargets(scope) {
     const P = PL();
     if (!P) return E.gradeTargets(D.graph, scope, subject);
-    if (Ed.isPrimaryScope(scope)) return Ed.gradeTargets(D.graph, P, scope, subject);
-    return { ids: [], volumes: [], label: scope, empty: true, reason: Ed.BEYOND_PRIMARY_NOTE };
+    if (subject === 'physics' && scope === '九全') scope = '九年级';
+    if (Ed.isPlacedScope(P, scope)) return Ed.gradeTargets(D.graph, P, scope, subject);
+    return { ids: [], volumes: [], label: scope, empty: true, reason: Ed.beyondNote(P) };
   }
-  function scopeLabel(g) { return PL() ? '沪教版 ' + g.label : g.label; }
+  function editionPrefix() { return PL() ? Ed.editionName(PL().version) + ' ' : ''; }
+  function scopeLabel(g) { return editionPrefix() + g.label; }
 
   function buildTree(topics) {
     const vols = {};
@@ -836,14 +840,27 @@
   }
 
   function editionCard() {
-    if (subject !== 'math' || demo) return null;
+    if (!editionSubject() || demo) return null;
     const cur = CC.current();
-    const NAMES = { renjiao: '人教版', hujiao: '沪教版' };
-    const now = ED.on ? 'hujiao' : 'renjiao';
+    const NAMES = subject === 'english' ? { renjiao: '人教版（PEP）', hujiao: '沪教版' } : { renjiao: '人教版', hujiao: '沪教版', hukeji: '沪科技版' };
+    const title = subject === 'english' ? '英语版本' : subject === 'physics' ? '物理版本' : '数学册次';
+    const alt = CC.altEdition(subject);
+    const now = ED.on ? alt : 'renjiao';
+    const intro = subject === 'english'
+      ? '整年级、整册诊断和下面的册章列表按哪套教材的册次来分。先修回溯不受影响：答错时仍沿知识点的先修关系往前找，不看版本。'
+      : '整年级、整册诊断和下面的册章列表按哪套教材的册次来分。先修回溯不受影响：答错时仍沿知识点的先修关系往前找，不看册次。';
+    const hujiaoHint = subject === 'physics'
+      ? ED.P && ED.P.failed ? Ed.failedNote(ED.P) : Ed.scopeHint(ED.P) + '（' + Ed.draftNote(ED.P) + '）没有对照的知识点放在册章列表最底下的「' + Ed.UNCOVERED + '」，仍可以单个选为目标。'
+      : subject === 'english'
+      ? '沪教版英语目前只对接小学三年级上册、四年级上册（' + Ed.draftNote(ED.P) + '）；其它册次和六年级暂未覆盖，没有对照的知识点会标注「' + Ed.UNCOVERED + '」，放在册章列表最底下，仍可以单个选为目标。'
+      : ED.P && ED.P.hasJunior
+      ? Ed.JUNIOR_HINT + '（' + Ed.draftNote(ED.P) + '）没有对照的知识点放在册章列表最底下的「' + Ed.UNCOVERED + '」，仍可以单个选为目标。'
+      : '沪教版目前只收录小学一至五年级（' + Ed.draftNote(ED.P) + '）；还没有对照的知识点放在册章列表最底下的「' + Ed.UNCOVERED + '」，仍可以单个选为目标。六年级是初中预备年级，初中册次文件没有加载成功，暂时没有册次。';
+    const renjiaoHint = subject === 'english' ? '人教版（PEP）：按人教版的册次（三年级起点）。' : subject === 'physics' ? '人教版：按人教版的册次。' : '人教版：按人教版的册次（六三制）。';
     return h('div', { class: 'card', id: 'edition-card' },
-      h('h2', { text: '数学册次' }),
-      h('p', { class: 'muted' }, '整年级、整册诊断和下面的册章列表按哪套教材的册次来分。先修回溯不受影响：答错时仍沿知识点的先修关系往前找，不看册次。'),
-      h('div', { class: 'stage-tabs', role: 'tablist', 'aria-label': '数学册次' }, CC.EDITIONS.map(function (v) {
+      h('h2', { text: title }),
+      h('p', { class: 'muted' }, intro),
+      h('div', { class: 'stage-tabs', role: 'tablist', 'aria-label': title }, CC.editionsFor(subject).map(function (v) {
         return h('button', {
           type: 'button', class: 'stage-tab' + (now === v ? ' on' : ''), role: 'tab', 'data-value': v,
           'aria-selected': now === v ? 'true' : 'false',
@@ -851,9 +868,7 @@
         }, NAMES[v]);
       })),
       h('p', { class: 'muted small', id: 'edition-hint' },
-        (now === 'hujiao'
-          ? '沪教版目前只收录小学一至五年级（' + Ed.draftNote(ED.P) + '）；还没有对照的知识点放在册章列表最底下的「' + Ed.UNCOVERED + '」，仍可以单个选为目标。六年级是初中预备年级，这一期没有册次。'
-          : '人教版：按人教版的册次（六三制）。') +
+        (now === alt ? hujiaoHint : renjiaoHint) +
         (cur ? '已保存在「' + cur.name + '」的档案里。' : '没有选孩子时，只记在这台浏览器里。')));
   }
 
@@ -863,7 +878,7 @@
   function seniorRangeLabel(sel) { return String(sel).indexOf('选必') === 0 ? '整册' : '必修整册'; }
   function gradeScope() {
     if (seniorGrade(gradeSel)) return gradeSel;
-    if (subject === 'physics' && gradeSel === '九') return '九全';
+    if (subject === 'physics' && gradeSel === '九') return PL() ? '九' + (volSel === '上' || volSel === '下' ? volSel : '年级') : '九全';
     if (subject === 'english' && gradeSel === '九') return volSel === '上' ? '九上' : (volSel === '全' ? '九全' : '九年级');
     return gradeSel + (volSel ? volSel : '年级');
   }
@@ -924,7 +939,7 @@
             var gnum = '一二三四五六七八九'.indexOf(x) + 1;
             return D.topics.some(function (t) { return t.grade === gnum; });
           }).map(function (x) { return [x, x + '年级']; })
-          : GRADES.map(function (x) { return [x, x + '年级']; }).concat([
+          : GRADES.map(function (x) { return [x, x === '六' && PL() && PL().hasJunior ? '六年级（预备）' : x + '年级']; }).concat([
             ['高一', '高一'], ['高二', '高二'], ['选必一', '选必一'], ['选必二', '选必二'], ['选必三', '选必三']
           ]), gradeSel, function (v) {
           gradeSel = v;
@@ -936,7 +951,7 @@
         h('div', { style: 'margin-top:8px' }),
         seniorGrade(gradeSel)
           ? tabs('范围', [['', seniorRangeLabel(gradeSel)]], '', function () { volSel = ''; })
-          : (subject === 'physics' && gradeSel === '九')
+          : (subject === 'physics' && gradeSel === '九' && !PL())
             ? tabs('范围', [['全', '全一册']], '全', function () { volSel = '全'; })
           : (subject === 'english' && gradeSel === '九')
             ? tabs('范围', [['', '整年级'], ['上', '上册（新版）'], ['全', '全一册（旧版，九下暂用）']], volSel, function (v) { volSel = v; })
@@ -949,7 +964,7 @@
               if (volSel && !D.topics.some(function (t) { return t.grade === gnum && t.semester === volSel; })) volSel = '';
               return volSel;
             })(), function (v) { volSel = v; })
-            : tabs('范围', [['', '整年级'], ['上', '上册'], ['下', '下册']], volSel, function (v) { volSel = v; }),
+            : tabs('范围', [['', '整年级'], ['上', '上册'], ['下', '下册']], volSel === '全' ? '' : volSel, function (v) { volSel = v; }),
         h('p', { class: 'muted', id: 'grade-info' }, !g ? '这个范围没有知识点。'
           : g.empty && g.reason ? scopeLabel(g) + '：' + g.reason
           : !fp.ids.length ? g.label + '：按「' + PROGRESS_LABEL[prog.v] + '」进度，这个范围还没学到。已学到下册的话，把上方「学习进度」改成「下学期」。'
@@ -992,7 +1007,7 @@
       const count = chapters.reduce(function (n, c) { return n + c.rows.length; }, 0);
       shown += count;
       const openVol = subject === 'physics' ? '八上' : subject === 'english' ? '三上' : subject === 'chemistry' ? '九上' : subject === 'history' || subject === 'geography' || subject === 'biology' ? '七上' : '一上';
-      const juniorOpen = subject === 'chemistry' ? '九上' : '七上';
+      const juniorOpen = subject === 'chemistry' ? '九上' : subject === 'physics' ? '八上' : PL() && PL().hasJunior ? '预备上' : '七上';
       const seniorOpen = subject === 'chinese' ? '必修上' : subject === 'english' || subject === 'physics' || subject === 'chemistry' || subject === 'history' || subject === 'geography' || subject === 'biology' || subject === 'politics' ? '必修一' : '高一';
       const det = h('details', { class: 'vol', open: !!q || (startStage === 'j' ? vv[0] === juniorOpen : startStage === 'h' ? vv[0] === seniorOpen : vv[0] === openVol) },
         h('summary', null, vv[1] + '（' + count + ' 个知识点）' + (PL() ? '· ' + Ed.draftNote(PL()) : '')));
@@ -1011,7 +1026,7 @@
                   window.scrollTo(0, 0);
                   return;
                 }
-                startSession(f.ids, (PL() ? '沪教版 ' : '') + ch.volume + ' ' + ch.label + '（整章）' + progressNote(prog.v, f.deferred.length));
+                startSession(f.ids, editionPrefix() + ch.volume + ' ' + ch.label + '（整章）' + progressNote(prog.v, f.deferred.length));
               }
             }, '以整章为目标')),
           c.rows.map(function (x) {
@@ -1032,7 +1047,7 @@
         shown += rows.length;
         box.append(h('details', { class: 'vol', id: 'uncovered-group', open: !!q },
           h('summary', null, Ed.UNCOVERED + '（' + rows.length + ' 个知识点）'),
-          h('p', { class: 'muted small', text: '这些知识点在沪教版册次里还没有对照，不属于任何一册；描述、先修和题库照常，可以单个选为目标。' }),
+          h('p', { class: 'muted small', text: '这些知识点在' + Ed.editionName(PL().version) + '册次里还没有对照，不属于任何一册；描述、先修和题库照常，可以单个选为目标。' }),
           rows.map(function (t) {
             return h('div', { class: 'topic-row', title: t.description },
               h('span', { class: 'nm', text: t.name }),
@@ -1458,6 +1473,7 @@
         h('button', { id: 'btn-print', onclick: printPage }, '打印 / 另存为 PDF'),
         wrongbookLink(),
         h('a', { class: 'btn', id: 'btn-finals', href: '../finals/' + (subject !== 'math' ? '?subject=' + subject : ''), text: '生成我的 7 天补漏计划' }),
+        h('a', { class: 'btn', id: 'btn-plan', href: '../plan/', text: '生成我的改进方案' }),
         h('button', { onclick: function () { if (confirm('重新开始会清除当前进度，确定吗？')) restart(); } }, '重新开始'),
         session.answers.length ? h('button', { onclick: function () { rebuild(session.answers.slice(0, -1)); } }, '撤销上一题') : null));
     page.append(h('div', { class: 'cnm-nudge-slot no-print', 'data-nudge': 'diagnose' }));
@@ -2003,7 +2019,7 @@
       });
       if (!hit.length) throw new Error('URL 参数 chapter 没有匹配的章节：' + c + '（格式如 “七上 第一章”）');
       const ok = gate(hit[0].topics.map(function (x) { return x.t.id; }), childGradeNum(), c.trim());
-      return { ids: ok.ids, label: (PL() ? '沪教版 ' : '') + hit[0].volume + ' ' + hit[0].label + '（整章）' + ok.note };
+      return { ids: ok.ids, label: editionPrefix() + hit[0].volume + ' ' + hit[0].label + '（整章）' + ok.note };
     }
     const grade = (params.get('grade') || '').trim();
     const volume = (params.get('volume') || '').trim();
