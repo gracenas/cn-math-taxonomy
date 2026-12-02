@@ -122,6 +122,14 @@
     return bar;
   }
 
+  /* 题目纠错入口：弹窗由 assets/feedback.js 提供；它在本脚本之后才加载，所以点击时再取 window.openFeedback。 */
+  function reportBtn(e) {
+    var b = el('button', 'wb-report no-print', '这道题有问题？');
+    b.type = 'button';
+    b.addEventListener('click', function () { if (window.openFeedback) window.openFeedback({ category: 'correction', qid: e.qid, topicId: e.topicId || undefined }); });
+    return b;
+  }
+
   function badge(cls, text) { return el('span', 'wb-tag ' + cls, text); }
 
   function nextDateText(e) {
@@ -160,6 +168,8 @@
         ul.appendChild(li);
       });
       art.appendChild(ul);
+      var rb = reportBtn(e);
+      if (rb) art.appendChild(rb);
       return art;
     }
 
@@ -184,6 +194,8 @@
       box.appendChild(row);
     }
     art.appendChild(box);
+    var rb2 = reportBtn(e);
+    if (rb2) art.appendChild(rb2);
     return art;
   }
 
@@ -224,6 +236,8 @@
     del.type = 'button';
     del.addEventListener('click', function () { CW.remove(childId, e.qid); render(); });
     info.appendChild(del);
+    var rb = reportBtn(e);
+    if (rb) info.appendChild(rb);
     art.appendChild(info);
     return art;
   }
