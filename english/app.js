@@ -36,11 +36,26 @@
   var speaking = { id: 0, timers: [], onActive: null };
   var ttsNote = null;
 
+  var voiceOverride; /* undefined=自动挑选；null=用浏览器默认语音；对象=指定语音。某语音卡住时由看门狗切换。 */
   function pickVoice() {
+    if (voiceOverride !== undefined) return voiceOverride;
     var list = synth && synth.getVoices ? synth.getVoices() : [];
+    /* 本地语音优先：Chrome 的 Google 英语语音是远程语音，国内网络常连不上、会静默卡住；
+     * Windows 的 Microsoft、手机自带的本地英语语音不走网络，先用它们。 */
+    var usLocal = list.filter(function (v) { return /^en[-_]US$/i.test(v.lang) && v.localService; });
+    var enLocal = list.filter(function (v) { return /^en/i.test(v.lang) && v.localService; });
     var us = list.filter(function (v) { return /^en[-_]US$/i.test(v.lang); });
     var en = list.filter(function (v) { return /^en/i.test(v.lang); });
-    return us[0] || en[0] || null;
+    return usLocal[0] || enLocal[0] || us[0] || en[0] || null;
+  }
+  /* 当前语音疑似卡住时换一个：优先别的本地英语语音，其次任意英语语音，最后浏览器默认（null）。 */
+  function fallbackVoice(bad) {
+    var list = synth && synth.getVoices ? synth.getVoices() : [];
+    var local = list.filter(function (v) { return /^en/i.test(v.lang) && v.localService && v !== bad; });
+    if (local.length) return local[0];
+    var any = list.filter(function (v) { return /^en/i.test(v.lang) && v !== bad; });
+    if (any.length) return any[0];
+    return null;
   }
   if (synth && synth.addEventListener) synth.addEventListener('voiceschanged', function () { /* 下次朗读时重新挑选 */ });
 
@@ -75,6 +90,8 @@
     }
     var boundarySeen = false;
     var started = false;
+    var heard = false;
+    var retried = false;
     function finish() {
       if (speaking.id !== id) return;
       clearTimers();
@@ -92,29 +109,44 @@
       if (!synth) speaking.timers.push(setTimeout(finish, t * 1000 + 200));
     }
     if (!synth) { startTimers(); if (!words) setTimeout(finish, 600); showTtsNote(true); return; }
-    var u = new window.SpeechSynthesisUtterance(text);
-    u.lang = 'en-US';
-    u.rate = rate;
+    function mkUtter(v) {
+      var u = new window.SpeechSynthesisUtterance(text);
+      u.lang = 'en-US';
+      u.rate = rate;
+      if (v) u.voice = v;
+      u.onstart = function () { if (speaking.id === id) { heard = true; startTimers(); } };
+      u.onboundary = function (e) {
+        if (speaking.id !== id || !words || (e.name && e.name !== 'word')) return;
+        boundarySeen = true;
+        clearTimers();
+        var idx = -1;
+        for (var i = 0; i < offsets.length; i++) if (offsets[i] <= e.charIndex) idx = i;
+        if (idx >= 0) setActive(idx);
+      };
+      u.onend = finish;
+      u.onerror = function (e) {
+        if (speaking.id !== id) return;
+        if (retried && e && (e.error === 'canceled' || e.error === 'interrupted')) return; /* 换语音重试时取消旧句，不算结束 */
+        if (e && e.error && e.error !== 'canceled' && e.error !== 'interrupted') showTtsNote(true);
+        finish();
+      };
+      return u;
+    }
     var voice = pickVoice();
-    if (voice) u.voice = voice;
-    u.onstart = function () { if (speaking.id === id) startTimers(); };
-    u.onboundary = function (e) {
-      if (speaking.id !== id || !words || (e.name && e.name !== 'word')) return;
-      boundarySeen = true;
-      clearTimers();
-      var idx = -1;
-      for (var i = 0; i < offsets.length; i++) if (offsets[i] <= e.charIndex) idx = i;
-      if (idx >= 0) setActive(idx);
-    };
-    u.onend = finish;
-    u.onerror = function (e) {
-      if (speaking.id !== id) return;
-      if (e && e.error && e.error !== 'canceled' && e.error !== 'interrupted') showTtsNote(true);
-      finish();
-    };
     speaking.timers.push(setTimeout(startTimers, 400));
-    try { synth.speak(u); } catch (e) { showTtsNote(true); startTimers(); }
-    if (!voice && synth.getVoices && synth.getVoices().length === 0) showTtsNote(false);
+    /* 看门狗：远程语音连不上时 utterance 既不出声也不报错，会一直挂着。
+     * 1 秒内没等到 onstart，就取消并换一个语音重试一次；再不出声就提示用户。 */
+    speaking.timers.push(setTimeout(function () {
+      if (speaking.id !== id || heard || retried) return;
+      retried = true;
+      voiceOverride = fallbackVoice(voice);
+      try { synth.cancel(); } catch (e) { /* ignore */ }
+      try { synth.speak(mkUtter(voiceOverride)); } catch (e) { showTtsNote(true); }
+      speaking.timers.push(setTimeout(function () {
+        if (speaking.id === id && !heard) showTtsNote(false);
+      }, 1000));
+    }, 1000));
+    try { synth.speak(mkUtter(voice)); } catch (e) { showTtsNote(true); startTimers(); }
   }
   /* 按队列逐项朗读（逐词慢读、点词单读共用）：steps 来自 EN.wordPlan / EN.tapPlan，每项 {idx, text, rate, gapMs}。
    * 读到哪项就 setActive(idx)；项与项之间停 gapMs。没有语音或事件不触发时，按词长估算时间推进，高亮节奏不变。 */
@@ -151,6 +183,12 @@
       u.rate = s.rate;
       var voice = pickVoice();
       if (voice) u.voice = voice;
+      var heardStep = false;
+      u.onstart = function () { heardStep = true; };
+      /* 这一项 0.9 秒还没出声，多半是语音卡住了：给后面的词换一个语音，本项仍按估算时间推进高亮。 */
+      later(function () {
+        if (!heardStep && !done && speaking.id === id) voiceOverride = fallbackVoice(voice);
+      }, 900);
       u.onend = next;
       u.onerror = function (e) {
         if (speaking.id !== id) return;
