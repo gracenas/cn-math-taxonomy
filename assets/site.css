@@ -480,6 +480,10 @@ body:not(.page-explore) .site-header {
   padding: 3px;
   border-radius: 999px;
   background: var(--bg-muted);
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .page-links {
   display: flex;
