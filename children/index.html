@@ -41,6 +41,8 @@
 <main class="kids" id="root">
   <h1>孩子档案</h1>
   <p class="lede">给每个孩子建一份档案。诊断页选好当前孩子，结果就按孩子分开保存，之后可以回看每次的记录和还没补上的知识点。</p>
+  <p class="quiet-link"><a href="../plan/">改进方案</a>（按当前孩子排期，只存在本机）</p>
+  <p class="quiet-link"><a href="../tree/">技能树</a>（看当前孩子这一年级点亮了哪些知识点）</p>
   <p id="back" class="quiet-link" hidden></p>
   <section class="kid-backup" aria-labelledby="backup-title">
     <h2 id="backup-title">备份与恢复</h2>
@@ -77,7 +79,11 @@
       <select id="f-book"></select>
       <label for="f-math-edition">数学册次</label>
       <select id="f-math-edition"></select>
-      <p class="muted small" id="book-note">数学的诊断和章节目录按「数学册次」编排；上面的教材版本只是备注，不改变册次。选北师大版、苏教版等其它版本时，数学册次仍按人教版（六三制），章节名称可能和手上的教材略有不同。沪教版数学目前只收录小学一至五年级，六年级是初中预备年级，这一期没有册次。语文、道德与法治、历史等仍是统编版，小学科学教科版。</p>
+      <label for="f-english-edition">英语版本</label>
+      <select id="f-english-edition"></select>
+      <label for="f-physics-edition">物理版本</label>
+      <select id="f-physics-edition"></select>
+      <p class="muted small" id="book-note">数学的诊断和章节目录按「数学册次」编排；上面的教材版本只是备注，不改变册次。选北师大版、苏教版等其它版本时，数学册次仍按人教版（六三制），章节名称可能和手上的教材略有不同。沪教版数学已覆盖小学一至五年级和初中六至九年级（沪教版的六年级是初中预备年级，选沪教版数学册次时年级显示为「六年级（预备）」）；八年级下册、九年级下册教材尚未上架，相关知识点暂未覆盖。英语的诊断和章节目录按「英语版本」编排，默认人教版（PEP）；选沪教版时，英语目前只对接小学三年级上册、四年级上册，其它册次和六年级暂未覆盖，没有对照的知识点会标注「该版本暂未覆盖」。物理的诊断和章节目录按「物理版本」编排，默认人教版；选沪科技版时，初中物理（八、九年级）和高中物理（必修一至必修三、选必一至选必三）按沪科技版的册次，没有对照的知识点会标注「该版本暂未覆盖」。语文、道德与法治、历史等仍是统编版，小学科学教科版。</p>
       <p class="err" id="f-error" role="alert" hidden></p>
       <div class="form-actions">
         <button type="submit" class="primary" id="f-submit">添加孩子</button>
