@@ -1,9 +1,9 @@
 {
-  "total": 17956,
+  "total": 18088,
   "subjects": {
     "math": {
       "file": "math.json",
-      "count": 3732
+      "count": 3764
     },
     "chinese": {
       "file": "chinese.json",
@@ -39,7 +39,7 @@
     },
     "science": {
       "file": "science.json",
-      "count": 1636
+      "count": 1736
     },
     "politics": {
       "file": "politics.json",
